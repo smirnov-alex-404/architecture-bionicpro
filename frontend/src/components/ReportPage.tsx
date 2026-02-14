@@ -1,10 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useKeycloak } from '@react-keycloak/web';
 
 const ReportPage: React.FC = () => {
   const { keycloak, initialized } = useKeycloak();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pkceEnabled, setPkceEnabled] = useState(false);
+
+  useEffect(() => {
+    if (keycloak && initialized) {
+      const flow = keycloak.createLoginUrl();
+      setPkceEnabled(flow.includes('code_challenge') || flow.includes('S256'));
+    }
+  }, [keycloak, initialized]);
 
   const downloadReport = async () => {
     if (!keycloak?.token) {
@@ -16,15 +24,29 @@ const ReportPage: React.FC = () => {
       setLoading(true);
       setError(null);
 
+      const hasPkceParams = window.location.search.includes('code=') ||
+                           window.location.search.includes('session_state=');
+
+      if (hasPkceParams && pkceEnabled) {
+        console.log('PKCE flow detected, processing authorization code...');
+      }
+
       const response = await fetch(`${process.env.REACT_APP_API_URL}/reports`, {
         headers: {
           'Authorization': `Bearer ${keycloak.token}`
         }
       });
 
-      
+      if (!response.ok) {
+        throw new Error(`Failed to fetch report: ${response.status}`);
+      }
+
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
+
+      if (err instanceof Error && err.message.includes('401')) {
+        keycloak.logout();
+      }
     } finally {
       setLoading(false);
     }
